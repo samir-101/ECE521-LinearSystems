@@ -4,12 +4,14 @@ Moves the arm from a start pose to a goal pose with one PID per joint plus gravi
 
     tau = g(q) + Kp e + Ki * integral(e) - Kd qdot,     e = q_goal - q
 
-The gains are placeholders, NOT tuned. Run in the roboArm conda env:
+Two gain sets: --mode untuned (default, deliberately oscillatory) or --mode tuned (per-joint gains from
+pid_gains.xml, made by pid_rls_tuning.py). Run in the roboArm conda env:
 
-    python pid_demo.py                                              # asks for both poses
+    python pid_demo.py                                              # default: large move, see DEFAULT_START/GOAL
     python pid_demo.py --start 0 0 -17 -17 0 --goal 60 -30 -40 20 0  # joint angles [deg]
     python pid_demo.py --xyz --start 0.2 -0.15 0.55 --goal 0.1 0.0 0.6  # gripper position [m], world frame
-    python pid_demo.py ... --kp 40 --ki 10 --kd 1                    # try other gains
+    python pid_demo.py --mode tuned                                  # use the tuned gains
+    python pid_demo.py ... --kp 40 --ki 10 --kd 1                    # override the gains of the chosen mode
 
 Joint order: shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll.
 In the viewer, press R to replay. Close the window to quit.
@@ -30,7 +32,10 @@ JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_ro
 N = len(JOINTS)
 HOME = np.array([0.0, 0.0, -0.3, -0.3, 0.0])  # rad, the pose the model was linearized at
 
-KP, KI, KD = 20.0, 5.0, 0.05  # placeholder gains, same for every joint
+GAINS_FILE = os.path.join(HERE, "pid_gains.xml")
+UNTUNED = (20.0, 3000.0, 0.0)  # (Kp, Ki, Kd) deliberately oscillatory: huge Ki, no damping term, same for every joint
+DEFAULT_START = [-90.0, -60.0, -20.0, -60.0, -90.0]  # deg, used when --start is not given
+DEFAULT_GOAL = [90.0, 30.0, -120.0, 60.0, 90.0]       # deg, used when --goal is not given (big move from start)
 TORQUE_LIMIT = 3.35          # N m, STS3215 servo limit from the official SO-101 model
 HOLD_TIME = 1.0              # s, hold the start pose before stepping the reference to the goal
 
@@ -57,6 +62,14 @@ def build_model():
         actuators.insert(i, ET.Element("motor", name=name, joint=name, gear="1",
                                        ctrlrange=f"{-TORQUE_LIMIT} {TORQUE_LIMIT}"))
     return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+
+
+def load_gains(mode):
+    """(Kp, Ki, Kd) for the chosen mode; each is a scalar (untuned) or one value per joint (tuned)."""
+    if mode == "untuned":
+        return UNTUNED
+    joints = {j.get("name"): j for j in ET.parse(GAINS_FILE).getroot().findall("joint")}
+    return tuple(np.array([float(joints[name].get(key)) for name in JOINTS]) for key in ("kp", "ki", "kd"))
 
 
 class PID:
@@ -169,11 +182,6 @@ def parse_pose(model, label, values, use_xyz):
     return q
 
 
-def ask_pose(label, use_xyz):
-    what = "gripper x y z [m]" if use_xyz else "5 joint angles [deg] (pan lift elbow wrist_flex wrist_roll)"
-    return [float(v) for v in input(f"{label} position, {what}: ").replace(",", " ").split()]
-
-
 def run_viewer(sim, q_goal):
     ghost = mujoco.MjData(sim.model)  # only used to find where the gripper should end up
     ghost.qpos[:N] = q_goal
@@ -217,22 +225,27 @@ def main():
     parser.add_argument("--start", type=float, nargs="+", help="start pose (5 joint angles in deg, or x y z with --xyz)")
     parser.add_argument("--goal", type=float, nargs="+", help="goal pose, same format")
     parser.add_argument("--xyz", action="store_true", help="poses are gripper positions in metres")
-    parser.add_argument("--kp", type=float, default=KP)
-    parser.add_argument("--ki", type=float, default=KI)
-    parser.add_argument("--kd", type=float, default=KD)
+    parser.add_argument("--mode", choices=["untuned", "tuned"], default="untuned",
+                        help="gain set: untuned (oscillates) or tuned (from pid_gains.xml)")
+    parser.add_argument("--kp", type=float, help="override Kp of the chosen mode (all joints)")
+    parser.add_argument("--ki", type=float, help="override Ki of the chosen mode (all joints)")
+    parser.add_argument("--kd", type=float, help="override Kd of the chosen mode (all joints)")
     parser.add_argument("--headless", action="store_true", help="simulate 5 s without a window and print the results")
     args = parser.parse_args()
 
     model = build_model()
     try:
-        q_start = parse_pose(model, "Start", args.start or ask_pose("Start", args.xyz), args.xyz)
-        q_goal = parse_pose(model, "Goal", args.goal or ask_pose("Goal", args.xyz), args.xyz)
+        q_start = parse_pose(model, "Start", args.start or DEFAULT_START, args.xyz and bool(args.start))
+        q_goal = parse_pose(model, "Goal", args.goal or DEFAULT_GOAL, args.xyz and bool(args.goal))
     except ValueError as err:
         parser.error(str(err))
 
     print("start [deg]:", np.rad2deg(q_start).round(1), "  goal [deg]:", np.rad2deg(q_goal).round(1))
-    print(f"gains: Kp={args.kp}  Ki={args.ki}  Kd={args.kd}")
-    sim = Simulation(model, PID(model, args.kp, args.ki, args.kd), q_start, q_goal)
+    kp, ki, kd = (default if given is None else given
+                  for default, given in zip(load_gains(args.mode), (args.kp, args.ki, args.kd)))
+    print(f"mode: {args.mode}")
+    print(f"gains: Kp={np.round(kp, 2)}  Ki={np.round(ki, 2)}  Kd={np.round(kd, 3)}")
+    sim = Simulation(model, PID(model, kp, ki, kd), q_start, q_goal)
     if args.headless:
         while sim.data.time < HOLD_TIME + 5:
             sim.step()
