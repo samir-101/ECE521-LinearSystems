@@ -1,0 +1,7 @@
+PWD /home/samir/ECE521-LinearSystems/linearization
+INPUT /etc/texmf/web2c/texmf.cnf
+INPUT /usr/share/texmf/web2c/texmf.cnf
+INPUT /usr/share/texlive/texmf-dist/web2c/texmf.cnf
+INPUT /var/lib/texmf/web2c/pdftex/pdflatex.fmt
+INPUT /home/samir/ECE521-LinearSystems/linearization/report.tex
+OUTPUT report.log

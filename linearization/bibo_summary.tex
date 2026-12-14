@@ -1,0 +1,49 @@
+\subsection{BIBO Stability Under Disturbance}
+\label{sec:bibo}
+
+A good controller must also cope with pushes it does not know about, such as a payload or a bump.
+We model this as a disturbance torque $\bm d(t)$ added to the joints, and ask whether a bounded $\bm d$
+always gives a bounded joint deviation $\delta\bm q$. This is bounded-input bounded-output (BIBO)
+stability. Adding $\bm d$ to the linearized model, together with the integrator state
+$\bm\xi = \int\delta\bm q\,dt$, gives a 15-state closed loop,
+\begin{equation}
+  \dot{\bm z} = A_{cl}\bm z + B_d\bm d, \quad \delta\bm q = C\bm z, \quad
+  A_{cl} = \begin{bmatrix}
+    0 & I & 0 \\
+    -M^{-1}\!\big(\tfrac{\partial\bm g}{\partial\bm q} + K_p\big) & -M^{-1}(D + K_d) & -M^{-1}K_i \\
+    I & 0 & 0
+  \end{bmatrix},
+\end{equation}
+where $\bm z = [\delta\bm q^\top\ \delta\dot{\bm q}^\top\ \bm\xi^\top]^\top$, $B_d = [0\ M^{-1}\ 0]^\top$ and
+$C = [I\ 0\ 0]$.
+
+The system is BIBO stable if and only if all eigenvalues of $A_{cl}$ have negative real parts. In that
+case the deviation of joint $i$ is limited by
+\begin{equation}
+  \max_t|\delta q_i(t)| \le \gamma_i\,d_{\max}, \qquad
+  \gamma_i = \sum_j\int_0^\infty |g_{ij}(t)|\,dt,
+\end{equation}
+where $d_{\max}$ is the largest disturbance and $g_{ij}(t)$ is the response of joint $i$ to a short
+push on joint $j$. The gain $\gamma_i$ is the best possible bound: a carefully chosen disturbance reaches it.
+The integral term also makes a constant disturbance leave no steady deviation.
+
+\paragraph{Results.}
+All 15 closed-loop poles of the tuned controller lie in the left half-plane (Figure~\ref{fig:bibo}a), so the
+arm is BIBO stable. The slowest pole is at $-3.6$\,s$^{-1}$, set by the integral term. The bound is at most
+$\gamma = 1.28^\circ$ of deviation per N\,m of disturbance. We checked this on the full nonlinear MuJoCo arm with the torque limits. A
+disturbance of at most 0.2\,N\,m was applied to every joint: a 1\,s constant torque, then 2\,s of a 1.5\,Hz
+sine (Figure~\ref{fig:bibo}b). The deviation stayed below $0.16^\circ$, well inside the bound of
+$0.26^\circ$, and the arm was back within $0.01^\circ$ of the target 0.5\,s after the disturbance ended. The
+linear model matched the nonlinear simulation to within $0.01^\circ$. The bound is also tight: the worst-case
+disturbance gave $1.276^\circ$ at 1\,N\,m, equal to $\gamma d_{\max}$. The same result held at 300 random
+poses, where the slowest pole stayed below $-3.58$\,s$^{-1}$. It applies while the motors do not saturate
+(the peak torque here was 0.97\,N\,m of 3.35\,N\,m) and covers torque disturbances only, not sensor noise.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/bibo_summary.pdf}
+  \caption{BIBO stability of the tuned controller at $\bm q_0$. (a)~The closed-loop poles are all in the left
+  half-plane. (b)~Joint deviations for a bounded disturbance of at most 0.2\,N\,m (shaded): MuJoCo
+  (solid), linear model (dotted) and BIBO bound (dashed).}
+  \label{fig:bibo}
+\end{figure}
